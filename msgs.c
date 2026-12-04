@@ -3721,6 +3721,37 @@ irc_msg_metadata(struct irc_conn *irc, const char *name, const char *from, char 
 	}
 }
 
+/* Read one IRC parameter in place, including an optional trailing parameter.
+ * Only the first colon at the start of a parameter is protocol syntax. */
+static char *
+irc_batch_next_param(char **params)
+{
+	char *param = *params;
+	char *end;
+
+	while (*param == ' ')
+		param++;
+	if (!*param) {
+		*params = param;
+		return NULL;
+	}
+
+	if (*param == ':') {
+		param++;
+		*params = param + strlen(param);
+		return param;
+	}
+
+	end = strchr(param, ' ');
+	if (end) {
+		*end = '\0';
+		*params = end + 1;
+	} else {
+		*params = param + strlen(param);
+	}
+	return param;
+}
+
 void
 irc_msg_batch(struct irc_conn *irc, const char *name, const char *from, char **args)
 {
@@ -3730,12 +3761,15 @@ irc_msg_batch(struct irc_conn *irc, const char *name, const char *from, char **a
 
 	purple_debug_info("irc", "Received BATCH: %s\n", args[0]);
 
-	if (args[0][0] == '+') {
-		gchar **tokens = g_strsplit(args[0], " ", -1);
-		if (tokens[0] && tokens[1]) {
-			const char *ref = tokens[0] + 1;
-			const char *type = tokens[1];
-			const char *target = tokens[2];
+	char *params = g_strdup(args[0]);
+	char *cursor = params;
+	const char *batch_ref = irc_batch_next_param(&cursor);
+
+	if (batch_ref && batch_ref[0] == '+' && batch_ref[1]) {
+		const char *type = irc_batch_next_param(&cursor);
+		const char *target = irc_batch_next_param(&cursor);
+		if (type && *type) {
+			const char *ref = batch_ref + 1;
 			gboolean is_self_sent = FALSE;
 			gboolean is_chathistory = irc_is_batch_chathistory(irc);
 			time_t batch_time = time(NULL);
@@ -3774,9 +3808,8 @@ irc_msg_batch(struct irc_conn *irc, const char *name, const char *from, char **a
 			batch->time = batch_time;
 			g_hash_table_replace(irc->active_batches, g_strdup(ref), batch);
 		}
-		g_strfreev(tokens);
-	} else if (args[0][0] == '-') {
-		const char *ref = args[0] + 1;
+	} else if (batch_ref && batch_ref[0] == '-' && batch_ref[1]) {
+		const char *ref = batch_ref + 1;
 		struct irc_batch *batch = g_hash_table_lookup(irc->active_batches, ref);
 		if (batch) {
 			if (!batch->self_sent && (g_strcmp0(batch->type, "draft/multiline") == 0 || g_strcmp0(batch->type, "multiline") == 0)) {
@@ -3813,6 +3846,7 @@ irc_msg_batch(struct irc_conn *irc, const char *name, const char *from, char **a
 			g_hash_table_remove(irc->active_batches, ref);
 		}
 	}
+	g_free(params);
 }
 
 void
